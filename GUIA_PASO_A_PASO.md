@@ -257,11 +257,14 @@ SELECT histogram(_timestamp, '1 minute') AS x_axis_1,
 FROM "ec2_host_metrics" GROUP BY x_axis_1 ORDER BY x_axis_1
 ```
 
-**Temperatura (°C)** (lee la nota de la sección 11)
+**Temperatura (°C)** (tabla; lee la nota de la sección 11)
 ```sql
-SELECT histogram(_timestamp, '1 minute') AS x_axis_1, avg(temp_c) AS temperatura_c, max(temp_source) AS fuente
-FROM "ec2_host_metrics" GROUP BY x_axis_1 ORDER BY x_axis_1
+SELECT temp_source AS fuente_temperatura, count(*) AS lecturas, max(_timestamp) AS ultima_lectura
+FROM "ec2_host_metrics" GROUP BY temp_source
 ```
+> En EC2 virtual el campo `temp_c` nunca llega (no hay sensor), por eso una consulta con `avg(temp_c)`
+> responde `unknown field 'temp_c'`. Si tu instancia sí expone un sensor, usa
+> `SELECT histogram(_timestamp, '1 minute') AS x_axis_1, avg(temp_c) AS temperatura_c FROM "ec2_host_metrics" GROUP BY x_axis_1 ORDER BY x_axis_1`.
 
 **Disco (%) y carga**
 ```sql
@@ -275,19 +278,24 @@ Guarda el dashboard. Para el criterio 3 necesitas una vista donde se vean **a la
 
 ## 9. Alertas operativas (RF-06)
 
-1. **Primero crea un destino:** *Alerts → Destinations* (o *Management → Alert destinations*).
-   - Lo más fácil es un webhook de **Discord** (Servidor → Configuración → Integraciones → Webhooks → copiar URL)
-     o uno de prueba en https://webhook.site.
-   - Si te pide **Template**, crea uno con este cuerpo:
-     `{"content": "ALERTA {alert_name}: {alert_count} eventos en {stream_name}"}`
-2. **Alerts → Add alert** (tipo *Scheduled*, con SQL). Crea estas cuatro:
+1. **Primero crea un destino:** *Confiabilidad → Alertas → Destinos de notificación* → tipo **Webhook**.
+   - Si tu red bloquea webhook.site o Discord, usa la API de ingesta del propio OpenObserve (no depende de nada externo):
+     - URL: `http://TU_IP:5080/api/default/alertas_disparadas/_json` (OpenObserve **no** acepta `localhost`: lo bloquea su protección SSRF)
+     - Método `POST`, plantilla `o2_default_content`
+     - Encabezado `Authorization: Basic <base64 de O2_USER:O2_PASSWORD>` (en Git Bash: `printf '%s' 'admin@demo.com:TU_PASSWORD' | base64`)
+   - Con Discord: URL del webhook del canal y plantilla `{"content": "ALERTA {alert_name}: {alert_count} eventos en {stream_name}"}`.
+2. **Agregar alerta** → tipo **Programado** → modo **Constructor**. En todas: *Crítico si* `>= 1`,
+   *Verificar cada* `1` minuto y *Destino* el que creaste. Crea estas cuatro:
 
-| Alerta | Stream | SQL | Condición | Periodo / Frecuencia |
-|---|---|---|---|---|
-| Errores 5xx | `default` | `SELECT count(*) AS errores FROM "default" WHERE status_code >= 500` | errores >= 1 | 5 min / 1 min |
-| CPU alta | `ec2_host_metrics` | `SELECT avg(cpu_percent) AS cpu FROM "ec2_host_metrics"` | cpu > 80 | 5 min / 1 min |
-| RAM alta | `ec2_host_metrics` | `SELECT avg(mem_percent) AS ram FROM "ec2_host_metrics"` | ram > 85 | 5 min / 1 min |
-| Pipeline fallido | `cicd_pipeline` | `SELECT count(*) AS fallos FROM "cicd_pipeline" WHERE status IN ('failure','blocked')` | fallos >= 1 | 10 min / 1 min |
+| Alerta | Stream | ⊕ Condición | Periodo |
+|---|---|---|---|
+| `errores-5xx` | `default` | `status_code >= 500` | 5 min |
+| `cpu-alta` | `ec2_host_metrics` | `cpu_percent > 80` | 5 min |
+| `ram-alta` | `ec2_host_metrics` | `mem_percent > 85` | 5 min |
+| `pipeline-fallido` | `cicd_pipeline` | `status != success` | 10 min |
+
+   Equivalente en modo SQL (la condición va dentro con `HAVING` y el umbral es "resultados >= 1"):
+   `SELECT avg(cpu_percent) AS cpu FROM "ec2_host_metrics" HAVING avg(cpu_percent) > 80`
 
 3. Agrega al dashboard un panel **"Alertas / Incidentes"** (tabla):
 ```sql
@@ -295,7 +303,8 @@ SELECT _timestamp, event_type, status, detail, actor, commit_short
 FROM "cicd_pipeline" WHERE status <> 'success' ORDER BY _timestamp DESC
 ```
 4. Para probarlas: haz la demo de la sección 10 (dispara *Pipeline fallido*). Para la CPU, ejecuta en la EC2
-   `timeout 360 yes > /dev/null &` dos veces. Toma captura de la alerta disparada y del mensaje en Discord o webhook.site.
+   `for i in 1 2; do timeout 360 yes > /dev/null & done`. Toma captura de la alerta disparada y del mensaje
+   (stream `alertas_disparadas`, Discord o webhook.site).
 
 ---
 
