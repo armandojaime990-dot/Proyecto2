@@ -40,7 +40,17 @@ def create_app(config: dict | None = None) -> Flask:
     @app.get("/api/health")
     def health():
         db.query("SELECT 1 AS ok", one=True)
-        return jsonify(status="ok", version=app.config["APP_VERSION"]), 200
+        # Mismo formato JSON que los logs: timestamp, endpoint, method, status_code, response_time_ms
+        elapsed_ms = (time.perf_counter() - g.get("_t0", time.perf_counter())) * 1000
+        return jsonify(
+            status="ok",
+            version=app.config["APP_VERSION"],
+            timestamp=dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            endpoint="/api/health",
+            method=request.method,
+            status_code=200,
+            response_time_ms=round(elapsed_ms, 2),
+        ), 200
 
     @app.errorhandler(Exception)
     def handle_error(exc):

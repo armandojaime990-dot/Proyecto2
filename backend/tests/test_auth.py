@@ -4,7 +4,11 @@ from conftest import ADMIN
 def test_health(client):
     res = client.get("/api/health")
     assert res.status_code == 200
-    assert res.get_json()["status"] == "ok"
+    body = res.get_json()
+    assert body["status"] == "ok"
+    for campo in ("version", "timestamp", "endpoint", "method", "status_code", "response_time_ms"):
+        assert campo in body
+    assert body["endpoint"] == "/api/health" and body["method"] == "GET" and body["status_code"] == 200
 
 
 def test_login_ok_devuelve_token_y_usuario(client):
